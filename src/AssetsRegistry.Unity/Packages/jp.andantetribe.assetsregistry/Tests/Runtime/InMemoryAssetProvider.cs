@@ -22,6 +22,8 @@ namespace AndanteTribe.Unity.Extensions.Tests
 
         public Action? AfterProvide { get; set; }
 
+        public int ProvideCallCount { get; private set; }
+
         public int DestroyedOperationCount { get; private set; }
 
         public override Type GetDefaultType(IResourceLocation location) => location.ResourceType;
@@ -30,6 +32,7 @@ namespace AndanteTribe.Unity.Extensions.Tests
 
         public override void Provide(ProvideHandle provideHandle)
         {
+            ProvideCallCount++;
             var internalOperation = s_internalOperationField.GetValue(provideHandle);
             var operationHandle = (AsyncOperationHandle)Activator.CreateInstance(
                 typeof(AsyncOperationHandle),
