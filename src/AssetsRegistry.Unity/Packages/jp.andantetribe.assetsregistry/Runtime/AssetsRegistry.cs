@@ -180,30 +180,40 @@ namespace AndanteTribe.Unity.Extensions
 #else
                 var operation = Object.InstantiateAsync(component, parent);
 #endif
-                TComponent[] result;
-                if (cancellationToken.CanBeCanceled)
+                var unityOperation = (AsyncOperation)operation;
+                if (cancellationToken.CanBeCanceled && !operation.isDone)
                 {
-                    while (!operation.isDone)
+                    var completion = new UniTaskCompletionSource();
+                    unityOperation.completed += OnCompleted;
+                    try
                     {
-                        if (cancellationToken.IsCancellationRequested)
+                        using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
+                        await completion.Task;
+                    }
+                    catch (OperationCanceledException exception) when (exception.CancellationToken == cancellationToken)
+                    {
+                        // The cancellation callback can run off the main thread.
+                        await UniTask.SwitchToMainThread();
+                        if (!operation.isDone)
                         {
                             operation.Cancel();
                             // Keep the loaded asset alive until Unity finishes canceling instantiation.
-                            while (!operation.isDone)
-                            {
-                                await UniTask.Yield();
-                            }
-                            cancellationToken.ThrowIfCancellationRequested();
+                            await unityOperation;
+                            throw;
                         }
-                        await UniTask.Yield();
                     }
-                    result = operation.Result;
+                    finally
+                    {
+                        unityOperation.completed -= OnCompleted;
+                    }
+
+                    void OnCompleted(AsyncOperation _) => completion.TrySetResult();
                 }
                 else
                 {
-                    result = await operation.ToUniTask();
+                    await unityOperation;
                 }
-                var instance = result[0];
+                var instance = operation.Result[0];
                 if (!_handleReferenceCounts.TryAdd(handle, 1))
                 {
                     _handleReferenceCounts[handle]++;
