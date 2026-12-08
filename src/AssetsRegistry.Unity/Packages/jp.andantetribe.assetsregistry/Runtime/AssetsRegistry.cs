@@ -180,40 +180,23 @@ namespace AndanteTribe.Unity.Extensions
 #else
                 var operation = Object.InstantiateAsync(component, parent);
 #endif
-                var unityOperation = (AsyncOperation)operation;
-                if (cancellationToken.CanBeCanceled && !operation.isDone)
+                TComponent[] result;
+                try
                 {
-                    var completion = new UniTaskCompletionSource();
-                    unityOperation.completed += OnCompleted;
-                    try
-                    {
-                        using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
-                        await completion.Task;
-                    }
-                    catch (OperationCanceledException exception) when (exception.CancellationToken == cancellationToken)
-                    {
-                        // The cancellation callback can run off the main thread.
-                        await UniTask.SwitchToMainThread();
-                        if (!operation.isDone)
-                        {
-                            operation.Cancel();
-                            // Keep the loaded asset alive until Unity finishes canceling instantiation.
-                            await unityOperation;
-                            throw;
-                        }
-                    }
-                    finally
-                    {
-                        unityOperation.completed -= OnCompleted;
-                    }
-
-                    void OnCompleted(AsyncOperation _) => completion.TrySetResult();
+                    result = await operation.WithCancellation(cancellationToken);
                 }
-                else
+                catch (OperationCanceledException exception) when (exception.CancellationToken == cancellationToken)
                 {
-                    await unityOperation;
+                    if (!operation.isDone)
+                    {
+                        operation.Cancel();
+                        // Keep the loaded asset alive until Unity finishes canceling instantiation.
+                        await (AsyncOperation)operation;
+                        throw;
+                    }
+                    result = operation.Result;
                 }
-                var instance = operation.Result[0];
+                var instance = result[0];
                 if (!_handleReferenceCounts.TryAdd(handle, 1))
                 {
                     _handleReferenceCounts[handle]++;
