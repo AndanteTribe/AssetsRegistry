@@ -266,45 +266,19 @@ namespace AndanteTribe.Unity.Extensions.Tests
         });
 
         [UnityTest]
-        public IEnumerator LoadAsyncWithCancellationThrowsOperationCanceledException() => UniTask.ToCoroutine(async () =>
+        public IEnumerator LoadAsyncWithPreCanceledTokenDoesNotStartLoad() => UniTask.ToCoroutine(async () =>
         {
-            // Arrange
-            var cts = new CancellationTokenSource();
-            cts.Cancel(); // Cancel before calling LoadAsync
-
-            // Act & Assert
-            var exceptionThrown = false;
-            try
-            {
-                await _registry.LoadAsync<GameObject>(PrefabAddress, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                exceptionThrown = true;
-            }
-
-            Assert.That(exceptionThrown, Is.True, "Expected OperationCanceledException was not thrown");
-        });
-
-        [UnityTest]
-        public IEnumerator LoadAsyncWithCancellationReleasesHandle() => UniTask.ToCoroutine(async () =>
-        {
-            // Arrange
-            var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            // Act
-            try
-            {
-                await _registry.LoadAsync<GameObject>(PrefabAddress, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected
-            }
+            var byAddress = _registry.LoadAsync<GameObject>(PrefabAddress, cts.Token);
+            var byReference = _registry.LoadAsync(PrefabReference, cts.Token);
+            AssertCanceled(byAddress, cts.Token);
+            AssertCanceled(byReference, cts.Token);
 
-            // Assert - handle should be released after cancellation
-            Assert.That(_registry.Count, Is.EqualTo(0));
+            await UniTask.Yield();
+            Assert.That(_provider.ProvideCallCount, Is.Zero);
+            Assert.That(_registry.Count, Is.Zero);
         });
 
         [UnityTest]
@@ -343,56 +317,23 @@ namespace AndanteTribe.Unity.Extensions.Tests
         });
 
         [UnityTest]
-        public IEnumerator InstantiateAsyncWithCancellationThrowsOperationCanceledException() => UniTask.ToCoroutine(async () =>
+        public IEnumerator InstantiateAsyncWithPreCanceledTokenDoesNotStartLoadOrInstantiate() => UniTask.ToCoroutine(async () =>
         {
-            // Arrange
-            var cts = new CancellationTokenSource();
-            var parent = new GameObject("TestParent").transform;
-            cts.Cancel(); // Cancel before calling InstantiateAsync
-
-            try
-            {
-                // Act & Assert
-                var exceptionThrown = false;
-                try
-                {
-                    await _registry.InstantiateAsync<BoxCollider>(PrefabAddress, parent, cts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    exceptionThrown = true;
-                }
-
-                Assert.That(exceptionThrown, Is.True, "Expected OperationCanceledException was not thrown");
-            }
-            finally
-            {
-                CleanupGameObject(parent.gameObject);
-            }
-        });
-
-        [UnityTest]
-        public IEnumerator InstantiateAsyncWithCancellationReleasesHandle() => UniTask.ToCoroutine(async () =>
-        {
-            // Arrange
-            var cts = new CancellationTokenSource();
-            var parent = new GameObject("TestParent").transform;
+            using var cts = new CancellationTokenSource();
             cts.Cancel();
+            var parent = new GameObject("TestParent").transform;
 
             try
             {
-                // Act
-                try
-                {
-                    await _registry.InstantiateAsync<BoxCollider>(PrefabAddress, parent, cts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    // Expected
-                }
+                var byAddress = _registry.InstantiateAsync<BoxCollider>(PrefabAddress, parent, cts.Token);
+                var byReference = _registry.InstantiateAsync<BoxCollider>(PrefabReference, parent, cts.Token);
+                AssertCanceled(byAddress, cts.Token);
+                AssertCanceled(byReference, cts.Token);
 
-                // Assert - handle should be released after cancellation
-                Assert.That(_registry.Count, Is.EqualTo(0));
+                await UniTask.Yield();
+                Assert.That(_provider.ProvideCallCount, Is.Zero);
+                Assert.That(_registry.Count, Is.Zero);
+                Assert.That(parent.childCount, Is.Zero);
             }
             finally
             {
@@ -458,6 +399,50 @@ namespace AndanteTribe.Unity.Extensions.Tests
             {
                 CleanupGameObject(parent.gameObject);
             }
+        });
+
+        [UnityTest]
+        public IEnumerator InstantiateAsyncWithCancellationAfterInstantiationStartsDoesNotLeaveAClone() => UniTask.ToCoroutine(async () =>
+        {
+            using var cts = new CancellationTokenSource();
+            var parent = new GameObject("TestParent").transform;
+            var preload = Addressables.LoadAssetAsync<GameObject>(PrefabAddress);
+
+            try
+            {
+                // Keep the completed Addressables operation alive so the registry starts instantiation before returning.
+                await preload.ToUniTask();
+                var pending = _registry.InstantiateAsync<BoxCollider>(PrefabAddress, parent, cts.Token);
+                Assert.That(_provider.ProvideCallCount, Is.EqualTo(1));
+                Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Pending));
+                Addressables.Release(preload);
+                preload = default;
+                Assert.That(_provider.DestroyedOperationCount, Is.Zero);
+                cts.Cancel();
+
+                for (var i = 0; i < 120 && pending.Status == UniTaskStatus.Pending; i++)
+                {
+                    await UniTask.Yield();
+                }
+                AssertCanceled(pending, cts.Token);
+                for (var i = 0; i < 8; i++)
+                {
+                    await UniTask.NextFrame();
+                }
+                Assert.That(parent.childCount, Is.Zero);
+                Assert.That(_registry.Count, Is.Zero);
+            }
+            finally
+            {
+                if (preload.IsValid())
+                {
+                    Addressables.Release(preload);
+                }
+                CleanupGameObject(parent.gameObject);
+            }
+
+            await UniTask.Yield();
+            Assert.That(_provider.DestroyedOperationCount, Is.EqualTo(1));
         });
 
         [UnityTest]
@@ -610,6 +595,13 @@ namespace AndanteTribe.Unity.Extensions.Tests
         private static FieldInfo GetRequiredField(Type type, string name, BindingFlags bindingFlags)
         {
             return type.GetField(name, bindingFlags) ?? throw new MissingFieldException(type.FullName, name);
+        }
+
+        private static void AssertCanceled<T>(UniTask<T> pending, CancellationToken cancellationToken)
+        {
+            Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Canceled));
+            var exception = Assert.Catch<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+            Assert.That(exception!.CancellationToken, Is.EqualTo(cancellationToken));
         }
 
         private static void CleanupGameObject(GameObject obj)

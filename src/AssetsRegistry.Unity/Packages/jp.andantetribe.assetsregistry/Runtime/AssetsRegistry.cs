@@ -67,27 +67,14 @@ namespace AndanteTribe.Unity.Extensions
         /// <param name="cancellationToken"></param>
         /// <typeparam name="TObject"></typeparam>
         /// <returns></returns>
-        public async UniTask<TObject> LoadAsync<TObject>(string address, CancellationToken cancellationToken) where TObject : Object
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public UniTask<TObject> LoadAsync<TObject>(string address, CancellationToken cancellationToken) where TObject : Object
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var handle = Addressables.LoadAssetAsync<TObject>(address);
-            try
+            if (cancellationToken.IsCancellationRequested)
             {
-                var result = await handle.ToUniTask(cancellationToken: cancellationToken);
-                if (!_handleReferenceCounts.TryAdd(handle, 1))
-                {
-                    _handleReferenceCounts[handle]++;
-                }
-                return result;
+                return UniTask.FromCanceled<TObject>(cancellationToken);
             }
-            catch
-            {
-                if (handle.IsValid())
-                {
-                    Addressables.Release(handle);
-                }
-                throw;
-            }
+            return LoadCoreAsync<TObject>(address, cancellationToken);
         }
 
         /// <summary>
@@ -97,27 +84,14 @@ namespace AndanteTribe.Unity.Extensions
         /// <param name="cancellationToken"></param>
         /// <typeparam name="TObject"></typeparam>
         /// <returns></returns>
-        public async UniTask<TObject> LoadAsync<TObject>(AssetReferenceT<TObject> reference, CancellationToken cancellationToken) where TObject : Object
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public UniTask<TObject> LoadAsync<TObject>(AssetReferenceT<TObject> reference, CancellationToken cancellationToken) where TObject : Object
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var handle = Addressables.LoadAssetAsync<TObject>(reference);
-            try
+            if (cancellationToken.IsCancellationRequested)
             {
-                var result = await handle.ToUniTask(cancellationToken: cancellationToken);
-                if (!_handleReferenceCounts.TryAdd(handle, 1))
-                {
-                    _handleReferenceCounts[handle]++;
-                }
-                return result;
+                return UniTask.FromCanceled<TObject>(cancellationToken);
             }
-            catch
-            {
-                if (handle.IsValid())
-                {
-                    Addressables.Release(handle);
-                }
-                throw;
-            }
+            return LoadCoreAsync<TObject>(reference, cancellationToken);
         }
 
         /// <summary>
@@ -131,35 +105,15 @@ namespace AndanteTribe.Unity.Extensions
         /// <param name="cancellationToken"></param>
         /// <typeparam name="TComponent"></typeparam>
         /// <returns></returns>
-        public async UniTask<TComponent> InstantiateAsync<TComponent>(
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public UniTask<TComponent> InstantiateAsync<TComponent>(
             string address, Transform parent, CancellationToken cancellationToken) where TComponent : Component
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var handle = Addressables.LoadAssetAsync<GameObject>(address);
-            try
+            if (cancellationToken.IsCancellationRequested)
             {
-                var obj = await handle.ToUniTask(cancellationToken: cancellationToken);
-                if (!obj.TryGetComponent<TComponent>(out var component))
-                {
-                    throw new InvalidOperationException($"Could not retrieve the specified type {typeof(TComponent)} from {handle.DebugName}.");
-                }
-
-                var result = await Object.InstantiateAsync(component, parent).WithCancellation(cancellationToken);
-                var instance = result[0];
-                if (!_handleReferenceCounts.TryAdd(handle, 1))
-                {
-                    _handleReferenceCounts[handle]++;
-                }
-                return instance;
+                return UniTask.FromCanceled<TComponent>(cancellationToken);
             }
-            catch
-            {
-                if (handle.IsValid())
-                {
-                    Addressables.Release(handle);
-                }
-                throw;
-            }
+            return InstantiateCoreAsync<TComponent>(address, parent, cancellationToken);
         }
 
         /// <summary>
@@ -171,11 +125,42 @@ namespace AndanteTribe.Unity.Extensions
         /// <typeparam name="TComponent"></typeparam>
         /// <returns></returns>
         /// <exception cref="InvalidOperationException"></exception>
-        public async UniTask<TComponent> InstantiateAsync<TComponent>(
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public UniTask<TComponent> InstantiateAsync<TComponent>(
             AssetReferenceT<GameObject> reference, Transform parent, CancellationToken cancellationToken) where TComponent : Component
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var handle = Addressables.LoadAssetAsync<GameObject>(reference);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled<TComponent>(cancellationToken);
+            }
+            return InstantiateCoreAsync<TComponent>(reference, parent, cancellationToken);
+        }
+
+        private async UniTask<TObject> LoadCoreAsync<TObject>(object key, CancellationToken cancellationToken) where TObject : Object
+        {
+            var handle = Addressables.LoadAssetAsync<TObject>(key);
+            try
+            {
+                var result = await handle.ToUniTask(cancellationToken: cancellationToken);
+                if (!_handleReferenceCounts.TryAdd(handle, 1))
+                {
+                    _handleReferenceCounts[handle]++;
+                }
+                return result;
+            }
+            catch
+            {
+                if (handle.IsValid())
+                {
+                    Addressables.Release(handle);
+                }
+                throw;
+            }
+        }
+
+        private async UniTask<TComponent> InstantiateCoreAsync<TComponent>(object key, Transform parent, CancellationToken cancellationToken) where TComponent : Component
+        {
+            var handle = Addressables.LoadAssetAsync<GameObject>(key);
             try
             {
                 var obj = await handle.ToUniTask(cancellationToken: cancellationToken);
@@ -184,7 +169,33 @@ namespace AndanteTribe.Unity.Extensions
                     throw new InvalidOperationException($"Could not retrieve the specified type {typeof(TComponent)} from {handle.DebugName}.");
                 }
 
-                var result = await Object.InstantiateAsync(component, parent).WithCancellation(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+#if ENABLE_ORIGINAL_IMMUTABLE
+                var operation = Object.InstantiateAsync(component, new InstantiateParameters
+                {
+                    parent = parent,
+                    worldSpace = true,
+                    originalImmutable = true,
+                });
+#else
+                var operation = Object.InstantiateAsync(component, parent);
+#endif
+                TComponent[] result;
+                try
+                {
+                    result = await operation.WithCancellation(cancellationToken);
+                }
+                catch (OperationCanceledException exception) when (exception.CancellationToken == cancellationToken)
+                {
+                    if (!operation.isDone)
+                    {
+                        operation.Cancel();
+                        // Keep the loaded asset alive until Unity finishes canceling instantiation.
+                        await operation.ToUniTask();
+                        throw;
+                    }
+                    result = operation.Result;
+                }
                 var instance = result[0];
                 if (!_handleReferenceCounts.TryAdd(handle, 1))
                 {
