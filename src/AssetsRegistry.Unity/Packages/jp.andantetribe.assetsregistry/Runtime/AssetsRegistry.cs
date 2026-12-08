@@ -143,7 +143,7 @@ namespace AndanteTribe.Unity.Extensions
                     var awaiter = pending.GetAwaiter();
                     if (!awaiter.IsCompleted)
                     {
-                        return AwaitLoadAsync(handle, pending);
+                        return LoadCoreAsync(this, handle, pending);
                     }
 
                     var result = awaiter.GetResult();
@@ -163,23 +163,23 @@ namespace AndanteTribe.Unity.Extensions
             {
                 return UniTask.FromException<TObject>(exception);
             }
-        }
 
-        private async UniTask<TObject> AwaitLoadAsync<TObject>(AsyncOperationHandle<TObject> handle, UniTask<TObject> pending) where TObject : Object
-        {
-            try
+            static async UniTask<TObject> LoadCoreAsync(AssetsRegistry registry, AsyncOperationHandle<TObject> loadHandle, UniTask<TObject> operation)
             {
-                var result = await pending;
-                TrackHandle(handle);
-                return result;
-            }
-            catch
-            {
-                if (handle.IsValid())
+                try
                 {
-                    Addressables.Release(handle);
+                    var result = await operation;
+                    registry.TrackHandle(loadHandle);
+                    return result;
                 }
-                throw;
+                catch
+                {
+                    if (loadHandle.IsValid())
+                    {
+                        Addressables.Release(loadHandle);
+                    }
+                    throw;
+                }
             }
         }
 
