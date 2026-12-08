@@ -169,7 +169,40 @@ namespace AndanteTribe.Unity.Extensions
                     throw new InvalidOperationException($"Could not retrieve the specified type {typeof(TComponent)} from {handle.DebugName}.");
                 }
 
-                var result = await Object.InstantiateAsync(component, parent).WithCancellation(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+#if ENABLE_ORIGINAL_IMMUTABLE
+                var operation = Object.InstantiateAsync(component, new InstantiateParameters
+                {
+                    parent = parent,
+                    worldSpace = true,
+                    originalImmutable = true,
+                });
+#else
+                var operation = Object.InstantiateAsync(component, parent);
+#endif
+                TComponent[] result;
+                if (cancellationToken.CanBeCanceled)
+                {
+                    while (!operation.isDone)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            operation.Cancel();
+                            // Keep the loaded asset alive until Unity finishes canceling instantiation.
+                            while (!operation.isDone)
+                            {
+                                await UniTask.Yield();
+                            }
+                            cancellationToken.ThrowIfCancellationRequested();
+                        }
+                        await UniTask.Yield();
+                    }
+                    result = operation.Result;
+                }
+                else
+                {
+                    result = await operation.ToUniTask();
+                }
                 var instance = result[0];
                 if (!_handleReferenceCounts.TryAdd(handle, 1))
                 {

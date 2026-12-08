@@ -402,6 +402,44 @@ namespace AndanteTribe.Unity.Extensions.Tests
         });
 
         [UnityTest]
+        public IEnumerator InstantiateAsyncWithCancellationAfterInstantiationStartsDoesNotLeaveAClone() => UniTask.ToCoroutine(async () =>
+        {
+            using var cts = new CancellationTokenSource();
+            var parent = new GameObject("TestParent").transform;
+            var preload = Addressables.LoadAssetAsync<GameObject>(PrefabAddress);
+
+            try
+            {
+                // Keep the completed Addressables operation alive so the registry starts instantiation before returning.
+                await preload.ToUniTask();
+                var pending = _registry.InstantiateAsync<BoxCollider>(PrefabAddress, parent, cts.Token);
+                Assert.That(_provider.ProvideCallCount, Is.EqualTo(1));
+                Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Pending));
+                cts.Cancel();
+
+                for (var i = 0; i < 120 && pending.Status == UniTaskStatus.Pending; i++)
+                {
+                    await UniTask.Yield();
+                }
+                AssertCanceled(pending, cts.Token);
+                for (var i = 0; i < 8; i++)
+                {
+                    await UniTask.NextFrame();
+                }
+                Assert.That(parent.childCount, Is.Zero);
+                Assert.That(_registry.Count, Is.Zero);
+            }
+            finally
+            {
+                Addressables.Release(preload);
+                CleanupGameObject(parent.gameObject);
+            }
+
+            await UniTask.Yield();
+            Assert.That(_provider.DestroyedOperationCount, Is.EqualTo(1));
+        });
+
+        [UnityTest]
         public IEnumerator ClearReleasesAllHandles() => UniTask.ToCoroutine(async () =>
         {
             // Arrange
