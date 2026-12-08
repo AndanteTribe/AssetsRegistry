@@ -73,7 +73,7 @@ namespace AndanteTribe.Unity.Extensions
             {
                 return UniTask.FromCanceled<TObject>(cancellationToken);
             }
-            return LoadCoreAsync<TObject>(address, cancellationToken);
+            return StartLoad<TObject>(address, cancellationToken);
         }
 
         /// <summary>
@@ -89,7 +89,7 @@ namespace AndanteTribe.Unity.Extensions
             {
                 return UniTask.FromCanceled<TObject>(cancellationToken);
             }
-            return LoadCoreAsync<TObject>(reference, cancellationToken);
+            return StartLoad<TObject>(reference, cancellationToken);
         }
 
         /// <summary>
@@ -132,16 +132,45 @@ namespace AndanteTribe.Unity.Extensions
             return InstantiateCoreAsync<TComponent>(reference, parent, cancellationToken);
         }
 
-        private async UniTask<TObject> LoadCoreAsync<TObject>(object key, CancellationToken cancellationToken) where TObject : Object
+        private UniTask<TObject> StartLoad<TObject>(object key, CancellationToken cancellationToken) where TObject : Object
         {
-            var handle = Addressables.LoadAssetAsync<TObject>(key);
             try
             {
-                var result = await handle.ToUniTask(cancellationToken: cancellationToken);
-                if (!_handleReferenceCounts.TryAdd(handle, 1))
+                var handle = Addressables.LoadAssetAsync<TObject>(key);
+                try
                 {
-                    _handleReferenceCounts[handle]++;
+                    var pending = handle.ToUniTask(cancellationToken: cancellationToken);
+                    var awaiter = pending.GetAwaiter();
+                    if (!awaiter.IsCompleted)
+                    {
+                        return AwaitLoadAsync(handle, pending);
+                    }
+
+                    var result = awaiter.GetResult();
+                    TrackHandle(handle);
+                    return UniTask.FromResult(result);
                 }
+                catch
+                {
+                    if (handle.IsValid())
+                    {
+                        Addressables.Release(handle);
+                    }
+                    throw;
+                }
+            }
+            catch (Exception exception)
+            {
+                return UniTask.FromException<TObject>(exception);
+            }
+        }
+
+        private async UniTask<TObject> AwaitLoadAsync<TObject>(AsyncOperationHandle<TObject> handle, UniTask<TObject> pending) where TObject : Object
+        {
+            try
+            {
+                var result = await pending;
+                TrackHandle(handle);
                 return result;
             }
             catch
@@ -151,6 +180,14 @@ namespace AndanteTribe.Unity.Extensions
                     Addressables.Release(handle);
                 }
                 throw;
+            }
+        }
+
+        private void TrackHandle(AsyncOperationHandle handle)
+        {
+            if (!_handleReferenceCounts.TryAdd(handle, 1))
+            {
+                _handleReferenceCounts[handle]++;
             }
         }
 
