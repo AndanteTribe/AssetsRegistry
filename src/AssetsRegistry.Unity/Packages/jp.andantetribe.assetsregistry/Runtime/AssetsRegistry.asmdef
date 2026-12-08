@@ -17,17 +17,7 @@
     "versionDefines": [
         {
             "name": "Unity",
-            "expression": "[6000.0.54f1,6000.1.0a1)",
-            "define": "ENABLE_ORIGINAL_IMMUTABLE"
-        },
-        {
-            "name": "Unity",
-            "expression": "[6000.1.12f1,6000.2.0a1)",
-            "define": "ENABLE_ORIGINAL_IMMUTABLE"
-        },
-        {
-            "name": "Unity",
-            "expression": "6000.2.0f1",
+            "expression": "6000.0.54f1",
             "define": "ENABLE_ORIGINAL_IMMUTABLE"
         }
     ],
