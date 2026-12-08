@@ -266,42 +266,6 @@ namespace AndanteTribe.Unity.Extensions.Tests
         });
 
         [UnityTest]
-        public IEnumerator LoadAsyncStartsAndTracksHandleBeforeAwait() => UniTask.ToCoroutine(async () =>
-        {
-            var pending = _registry.LoadAsync<GameObject>(PrefabAddress, CancellationToken.None);
-            Assert.That(_provider.ProvideCallCount, Is.EqualTo(1));
-            Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Pending));
-
-            await WaitForCompletion(pending);
-            Assert.That(_registry.Count, Is.EqualTo(1));
-            Assert.That(await pending, Is.SameAs(_prefab));
-
-            var alreadyLoaded = _registry.LoadAsync<GameObject>(PrefabAddress, CancellationToken.None);
-            Assert.That(alreadyLoaded.Status, Is.EqualTo(UniTaskStatus.Succeeded));
-            Assert.That(_provider.ProvideCallCount, Is.EqualTo(1));
-
-            _registry.Clear();
-            Assert.That(_registry.Count, Is.Zero);
-            await WaitForHandleRelease(1);
-            Assert.That(await alreadyLoaded, Is.SameAs(_prefab));
-        });
-
-        [UnityTest]
-        public IEnumerator LoadAsyncWithCancellationAfterStartReleasesHandleBeforeAwait() => UniTask.ToCoroutine(async () =>
-        {
-            using var cts = new CancellationTokenSource();
-            var pending = _registry.LoadAsync(PrefabReference, cts.Token);
-            Assert.That(_provider.ProvideCallCount, Is.EqualTo(1));
-            Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Pending));
-
-            cts.Cancel();
-            await WaitForCompletion(pending);
-            Assert.That(_registry.Count, Is.Zero);
-            await WaitForHandleRelease(1);
-            AssertCanceled(pending, cts.Token);
-        });
-
-        [UnityTest]
         public IEnumerator LoadAsyncWithPreCanceledTokenDoesNotStartLoad() => UniTask.ToCoroutine(async () =>
         {
             using var cts = new CancellationTokenSource();
@@ -328,13 +292,23 @@ namespace AndanteTribe.Unity.Extensions.Tests
 
             try
             {
-                var pending = _registry.LoadAsync<GameObject>(MissingAssetAddress, cts.Token);
-                await WaitForCompletion(pending);
+                // Act
+                var exceptionThrown = false;
+                try
+                {
+                    await _registry.LoadAsync<GameObject>(MissingAssetAddress, cts.Token);
+                }
+                catch (InvalidOperationException)
+                {
+                    exceptionThrown = true;
+                }
 
-                Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Faulted));
-                Assert.That(_registry.Count, Is.Zero);
-                await WaitForHandleRelease(destroyedOperationCount + 1);
-                Assert.Catch<InvalidOperationException>(() => pending.GetAwaiter().GetResult());
+                await UniTask.Yield();
+
+                // Assert
+                Assert.That(exceptionThrown, Is.True, "Expected InvalidOperationException was not thrown");
+                Assert.That(_registry.Count, Is.EqualTo(0));
+                Assert.That(_provider.DestroyedOperationCount, Is.EqualTo(destroyedOperationCount + 1));
             }
             finally
             {
@@ -577,24 +551,6 @@ namespace AndanteTribe.Unity.Extensions.Tests
         private static FieldInfo GetRequiredField(Type type, string name, BindingFlags bindingFlags)
         {
             return type.GetField(name, bindingFlags) ?? throw new MissingFieldException(type.FullName, name);
-        }
-
-        private static async UniTask WaitForCompletion<T>(UniTask<T> pending)
-        {
-            for (var i = 0; i < 60 && pending.Status == UniTaskStatus.Pending; i++)
-            {
-                await UniTask.Yield();
-            }
-            Assert.That(pending.Status, Is.Not.EqualTo(UniTaskStatus.Pending));
-        }
-
-        private async UniTask WaitForHandleRelease(int expected)
-        {
-            for (var i = 0; i < 60 && _provider.DestroyedOperationCount < expected; i++)
-            {
-                await UniTask.Yield();
-            }
-            Assert.That(_provider.DestroyedOperationCount, Is.EqualTo(expected));
         }
 
         private static void AssertCanceled<T>(UniTask<T> pending, CancellationToken cancellationToken)

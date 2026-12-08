@@ -67,13 +67,14 @@ namespace AndanteTribe.Unity.Extensions
         /// <param name="cancellationToken"></param>
         /// <typeparam name="TObject"></typeparam>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask<TObject> LoadAsync<TObject>(string address, CancellationToken cancellationToken) where TObject : Object
         {
             if (cancellationToken.IsCancellationRequested)
             {
                 return UniTask.FromCanceled<TObject>(cancellationToken);
             }
-            return StartLoad<TObject>(address, cancellationToken);
+            return LoadCoreAsync<TObject>(address, cancellationToken);
         }
 
         /// <summary>
@@ -83,13 +84,14 @@ namespace AndanteTribe.Unity.Extensions
         /// <param name="cancellationToken"></param>
         /// <typeparam name="TObject"></typeparam>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask<TObject> LoadAsync<TObject>(AssetReferenceT<TObject> reference, CancellationToken cancellationToken) where TObject : Object
         {
             if (cancellationToken.IsCancellationRequested)
             {
                 return UniTask.FromCanceled<TObject>(cancellationToken);
             }
-            return StartLoad<TObject>(reference, cancellationToken);
+            return LoadCoreAsync<TObject>(reference, cancellationToken);
         }
 
         /// <summary>
@@ -103,6 +105,7 @@ namespace AndanteTribe.Unity.Extensions
         /// <param name="cancellationToken"></param>
         /// <typeparam name="TComponent"></typeparam>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask<TComponent> InstantiateAsync<TComponent>(
             string address, Transform parent, CancellationToken cancellationToken) where TComponent : Component
         {
@@ -122,6 +125,7 @@ namespace AndanteTribe.Unity.Extensions
         /// <typeparam name="TComponent"></typeparam>
         /// <returns></returns>
         /// <exception cref="InvalidOperationException"></exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask<TComponent> InstantiateAsync<TComponent>(
             AssetReferenceT<GameObject> reference, Transform parent, CancellationToken cancellationToken) where TComponent : Component
         {
@@ -132,62 +136,25 @@ namespace AndanteTribe.Unity.Extensions
             return InstantiateCoreAsync<TComponent>(reference, parent, cancellationToken);
         }
 
-        private UniTask<TObject> StartLoad<TObject>(object key, CancellationToken cancellationToken) where TObject : Object
+        private async UniTask<TObject> LoadCoreAsync<TObject>(object key, CancellationToken cancellationToken) where TObject : Object
         {
+            var handle = Addressables.LoadAssetAsync<TObject>(key);
             try
             {
-                var handle = Addressables.LoadAssetAsync<TObject>(key);
-                try
+                var result = await handle.ToUniTask(cancellationToken: cancellationToken);
+                if (!_handleReferenceCounts.TryAdd(handle, 1))
                 {
-                    var pending = handle.ToUniTask(cancellationToken: cancellationToken);
-                    var awaiter = pending.GetAwaiter();
-                    if (!awaiter.IsCompleted)
-                    {
-                        return LoadCoreAsync(this, handle, pending);
-                    }
-
-                    var result = awaiter.GetResult();
-                    TrackHandle(handle);
-                    return UniTask.FromResult(result);
+                    _handleReferenceCounts[handle]++;
                 }
-                catch
-                {
-                    if (handle.IsValid())
-                    {
-                        Addressables.Release(handle);
-                    }
-                    throw;
-                }
+                return result;
             }
-            catch (Exception exception)
+            catch
             {
-                return UniTask.FromException<TObject>(exception);
-            }
-
-            static async UniTask<TObject> LoadCoreAsync(AssetsRegistry registry, AsyncOperationHandle<TObject> loadHandle, UniTask<TObject> operation)
-            {
-                try
+                if (handle.IsValid())
                 {
-                    var result = await operation;
-                    registry.TrackHandle(loadHandle);
-                    return result;
+                    Addressables.Release(handle);
                 }
-                catch
-                {
-                    if (loadHandle.IsValid())
-                    {
-                        Addressables.Release(loadHandle);
-                    }
-                    throw;
-                }
-            }
-        }
-
-        private void TrackHandle(AsyncOperationHandle handle)
-        {
-            if (!_handleReferenceCounts.TryAdd(handle, 1))
-            {
-                _handleReferenceCounts[handle]++;
+                throw;
             }
         }
 
