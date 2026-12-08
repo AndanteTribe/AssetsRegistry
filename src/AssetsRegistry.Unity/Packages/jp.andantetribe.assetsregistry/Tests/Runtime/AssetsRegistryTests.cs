@@ -415,6 +415,9 @@ namespace AndanteTribe.Unity.Extensions.Tests
                 var pending = _registry.InstantiateAsync<BoxCollider>(PrefabAddress, parent, cts.Token);
                 Assert.That(_provider.ProvideCallCount, Is.EqualTo(1));
                 Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Pending));
+                Addressables.Release(preload);
+                preload = default;
+                Assert.That(_provider.DestroyedOperationCount, Is.Zero);
                 cts.Cancel();
 
                 for (var i = 0; i < 120 && pending.Status == UniTaskStatus.Pending; i++)
@@ -431,7 +434,10 @@ namespace AndanteTribe.Unity.Extensions.Tests
             }
             finally
             {
-                Addressables.Release(preload);
+                if (preload.IsValid())
+                {
+                    Addressables.Release(preload);
+                }
                 CleanupGameObject(parent.gameObject);
             }
 

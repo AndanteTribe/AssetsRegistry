@@ -191,7 +191,7 @@ namespace AndanteTribe.Unity.Extensions
                     {
                         operation.Cancel();
                         // Keep the loaded asset alive until Unity finishes canceling instantiation.
-                        await (AsyncOperation)operation;
+                        await operation.ToUniTask();
                         throw;
                     }
                     result = operation.Result;
